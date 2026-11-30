@@ -1,0 +1,26 @@
+# =============================================================================
+# http2smtp 服务配置文件（仅 MySQL 连接信息）
+#
+# 使用说明：
+#   1. 首次使用请将本文件复制为 config.yaml，并修改 MySQL 连接信息：
+#        cp config.example.yaml config.yaml   (Linux/macOS)
+#        copy config.example.yaml config.yaml (Windows)
+#   2. SMTP、收信邮箱、HTTP 监听端口、定时任务间隔、重试次数、SMTP 加密方式
+#      等业务配置存放在数据库表 t_config 中（key/value 行式存储），
+#      服务每轮任务会热读取，支持在线调整，无需重启（HTTP 端口除外）。
+#   3. config.yaml 含敏感信息，请勿提交到代码仓库。
+# =============================================================================
+
+mysql:
+  # ---- 基础连接信息 ----
+  host: "127.0.0.1"            # MySQL 地址
+  port: 3306                   # MySQL 端口（1-65535，非法回退 3306）
+  username: "root"             # 用户名
+  password: "your_password"    # 密码
+  database: "http2smtp"        # 数据库名（需提前创建：CREATE DATABASE http2smtp DEFAULT CHARSET utf8mb4;）
+
+  # ---- 连接池参数 ----
+  max_open_conns: 20           # 最大打开连接数（>0，非法回退 20）
+  max_idle_conns: 10           # 最大空闲连接数（>0，非法回退 10）
+  conn_max_lifetime: "30m"     # 连接最大存活时间（Go duration 格式，如 30m / 1h，非法回退 30m）
+  conn_max_idle_time: "10m"    # 空闲连接最大存活时间（非法回退 10m）

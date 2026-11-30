@@ -1,0 +1,19 @@
+# 忽略所有以 . 开头的文件/目录（如 .screenshots、.idea、.vscode、.env 等）
+.*
+# 保留 .gitignore 自身，便于版本管理
+!.gitignore
+
+# Go 编译输出文件
+http2smtp.exe
+http2smtp
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Go 构建产物目录
+/bin/
+/dist/
