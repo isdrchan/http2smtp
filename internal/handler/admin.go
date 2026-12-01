@@ -45,6 +45,13 @@ type ConfigItem struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
+// recordStats 发信记录统计指标（全量口径，与当前筛选条件无关，供统计卡片展示）
+type recordStats struct {
+	TotalAll int64 `json:"total_all"` // 全量总条数
+	Today    int64 `json:"today"`     // 今日新增（按 created_at 本地时区统计）
+	Month    int64 `json:"month"`     // 本月新增
+}
+
 // recordRow 发信记录行（列表 body 为截断预览）
 type recordRow struct {
 	ID             int64   `json:"id"`
@@ -376,8 +383,28 @@ func (a *AdminHandler) Records(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ---- 统计指标：全量总数 + 今日/本月新增（created_at 为本地时区，边界按本地时间计算）----
+	var stats recordStats
+	if err := a.dbh.QueryRowContext(ctx, "SELECT COUNT(*) FROM t_send_record").Scan(&stats.TotalAll); err != nil {
+		a.fail(w, "统计记录指标失败: "+err.Error())
+		return
+	}
+	now := time.Now()
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	if err := a.dbh.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM t_send_record WHERE created_at >= ?", monthStart).Scan(&stats.Month); err != nil {
+		a.fail(w, "统计记录指标失败: "+err.Error())
+		return
+	}
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if err := a.dbh.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM t_send_record WHERE created_at >= ?", todayStart).Scan(&stats.Today); err != nil {
+		a.fail(w, "统计记录指标失败: "+err.Error())
+		return
+	}
+
 	a.writeAdminJSON(w, CodeOK, "ok", map[string]any{
-		"total": total, "page": page, "page_size": pageSize, "items": items,
+		"total": total, "page": page, "page_size": pageSize, "items": items, "stats": stats,
 	})
 }
 

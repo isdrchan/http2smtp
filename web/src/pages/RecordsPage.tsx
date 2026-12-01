@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Loader2, Search, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -59,6 +59,27 @@ interface PageData {
   page: number;
   page_size: number;
   items: SendRecord[];
+  stats: RecordStats; // 全量统计指标（随每次查询返回并联动刷新）
+}
+
+// 全量统计指标（后端 recordStats）
+interface RecordStats {
+  total_all: number; // 发信记录全量总条数
+  today: number; // 今日新增
+  month: number; // 本月新增
+}
+
+// 统计指标卡片：数值未加载时显示占位符
+function StatCard({ label, value, hint }: { label: string; value?: number; hint?: string }) {
+  return (
+    <Card>
+      <CardContent className="p-4">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{value ?? "—"}</p>
+        {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
+      </CardContent>
+    </Card>
+  );
 }
 
 // 正文缓存（记录 ID → 完整正文）：悬浮浮层懒加载详情后缓存，避免重复请求
@@ -178,6 +199,13 @@ export default function RecordsPage() {
     setPage(1);
   };
 
+  // 清空搜索：同时清掉输入框与已应用的搜索条件，并回到第一页
+  const clearSearch = () => {
+    setKeyword("");
+    setAppliedKeyword("");
+    setPage(1);
+  };
+
   // 全选/取消全选（当前页）
   const allChecked = !!data && data.items.length > 0 && data.items.every((r) => selected.has(r.id));
   const toggleAll = () => {
@@ -241,13 +269,27 @@ export default function RecordsPage() {
       {/* 筛选工具栏 */}
       <Card>
         <CardContent className="flex flex-wrap items-center gap-2 p-4">
-          <Input
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && applySearch()}
-            placeholder="搜索主题 / 发件人 / 收件人"
-            className="w-full sm:w-72"
-          />
+          {/* 搜索输入框：有内容时右侧显示清空按钮 */}
+          <div className="relative w-full sm:w-72">
+            <Input
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && applySearch()}
+              placeholder="搜索主题 / 发件人 / 收件人"
+              className="pr-8"
+            />
+            {keyword && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                aria-label="清空搜索"
+                title="清空搜索"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
           <Select
             value={status}
             onValueChange={(v) => {
@@ -271,6 +313,11 @@ export default function RecordsPage() {
             <Search className="h-4 w-4" />
             搜索
           </Button>
+          {/* 刷新：保留当前筛选条件重新拉取列表与统计指标 */}
+          <Button variant="outline" onClick={() => load()} disabled={loading}>
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            刷新
+          </Button>
           <div className="ml-auto">
             <Button
               variant="destructive"
@@ -283,6 +330,14 @@ export default function RecordsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* 统计指标：匹配数随搜索条件联动，其余为全量口径（随每次查询一并返回） */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="匹配记录" value={data?.total} hint="当前搜索条件下" />
+        <StatCard label="全部记录" value={data?.stats.total_all} hint="发信记录总量" />
+        <StatCard label="今日新增" value={data?.stats.today} hint="按创建时间统计" />
+        <StatCard label="本月新增" value={data?.stats.month} hint="按创建时间统计" />
+      </div>
 
       {/* 记录表格 */}
       <Card>

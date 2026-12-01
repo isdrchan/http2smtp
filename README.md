@@ -286,7 +286,7 @@ curl -X POST http://127.0.0.1:8080/api/send \
 | `GET /api/admin/config` | 配置项列表 |
 | `PUT /api/admin/config` | 批量保存配置（逐项校验 → 事务写入 → 立即刷新缓存） |
 | `POST /api/admin/restart` | 平滑重启（响应先送达，再优雅退出并拉起新进程） |
-| `GET /api/admin/records` | 发信记录分页查询（page/page_size/status/keyword） |
+| `GET /api/admin/records` | 发信记录分页查询（page/page_size/status/keyword），响应含全量统计指标 stats（total_all/today/month） |
 | `GET /api/admin/records/detail?id=` | 记录详情（完整正文） |
 | `DELETE /api/admin/records` | 批量删除（请求体 `{"ids":[...]}`） |
 | `GET /api/admin/logs/stream` | 实时日志 SSE 流（`Last-Event-ID` 续传） |
@@ -495,6 +495,15 @@ mysql> SELECT id,status FROM t_send_record ORDER BY id DESC LIMIT 1;
 | panic 隔离 | `panic 已恢复`（含堆栈） |
 
 ## 更新日志
+
+### v0.4（2026-12-01）
+
+- 发信记录页新增统计指标模块：匹配记录（当前搜索条件）/ 全部记录 / 今日新增 / 本月新增，四项指标随搜索条件切换自动联动更新
+- 发信记录页搜索栏新增"刷新"按钮：保留当前全部筛选条件，重新拉取最新列表与统计指标
+- 发信记录页搜索框新增"清空"按钮：一键清空输入框与已应用的搜索条件并回到第一页（输入框有内容时显示）
+- 记录查询接口（GET /api/admin/records）响应新增 stats 统计字段（全量总数/今日新增/本月新增，按 created_at 本地时区统计）
+- 左侧导航"发信记录"调整至首位（与默认首页路由一致）
+- 版本号升级至 0.4
 
 ### v0.3（2026-12-01）
 
