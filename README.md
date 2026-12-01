@@ -16,19 +16,25 @@
 
 ```text
 http2smtp/
-├── cmd/server/main.go           # 主程序入口：启动装配与优雅退出
+├── cmd/server/main.go           # 主程序入口：启动装配、优雅退出与平滑重启
 ├── internal/
 │   ├── config/config.go         # YAML 配置加载（仅 MySQL 信息，含范围校验与默认回退）
 │   ├── db/db.go                 # MySQL 连接（指数退避重试）、自动建表、预置数据
 │   ├── handler/handler.go       # POST /api/send、GET /healthz
+│   ├── handler/admin.go         # 管理后台 API：配置/记录/日志流/平滑重启
 │   ├── middleware/middleware.go # panic 恢复中间件
 │   ├── model/model.go           # 数据模型与状态常量
-│   └── service/
-│       ├── safe.go              # SafeGo 安全 goroutine 封装、Truncate 工具
-│       ├── sanitize.go          # JSON 控制字符容错清洗（重点）
-│       ├── configcache.go       # t_config 内存缓存（RWMutex + 热读取 + 校验回退）
-│       ├── sender.go            # SMTP 三模式统一发送封装（重点）
-│       └── task.go              # 定时任务：抢占、重试、脏状态回收
+│   ├── service/
+│   │   ├── safe.go              # SafeGo 安全 goroutine 封装、Truncate 工具
+│   │   ├── sanitize.go          # JSON 控制字符容错清洗（重点）
+│   │   ├── configcache.go       # t_config 内存缓存（RWMutex + 热读取 + 校验回退）
+│   │   ├── sender.go            # SMTP 三模式统一发送封装（重点）
+│   │   ├── task.go              # 定时任务：抢占、重试、脏状态回收
+│   │   ├── loghub.go            # 日志枢纽：内存环形缓冲 + SSE 订阅广播
+│   │   └── restart.go           # 平滑重启信号 + 自拉起新进程
+│   ├── version/version.go       # 版本号（运行日志体现，ldflags 可覆盖）
+│   └── web/                     # go:embed 内嵌前端产物（dist/ 为 Vite 构建输出）
+├── web/                         # 前端源码（Vite + React + TS + shadcn/ui）
 ├── config.example.yaml          # 配置模板（复制为 config.yaml 使用）
 ├── go.mod / go.sum
 └── README.md
@@ -256,6 +262,52 @@ curl -X POST http://127.0.0.1:8080/api/send \
 ### GET /healthz
 
 健康检查，含 DB Ping（3 秒超时）。正常 `200 {"status":"ok"}`；数据库异常返回 `503 {"status":"down"}`。
+
+## Web 管理后台
+
+浏览器打开 `http://<host>:<port>/` 即进入内置管理台（前端产物经 `go:embed` 内嵌进单一二进制，**完全离线可用**，无任何 CDN/外部资源依赖；与发信接口共用同一端口，由路由规则区分 `/api/*` 与静态资源）。
+
+### 功能模块
+
+| 模块 | 路由 | 功能 |
+|---|---|---|
+| 配置管理 | `/config` | t_config 全量可视化编辑（枚举下拉/密码掩码）、格式校验、变更确认、保存后热配置即时生效；修改 `http_listen_port` 自动引导平滑重启；亦可随时手动平滑重启（页面轮询新进程就绪状态） |
+| 发信记录 | `/records` | 分页列表（每页 10/20/50/100 可选、上一页/下一页/跳页）、状态筛选、关键词搜索、单条删除与批量删除、全文详情查看 |
+| 发信测试 | `/test` | 可视化表单触发 `/api/send`，展示响应（code/耗时/入库 ID）与按记录 ID 过滤的实时调试日志 |
+| 实时日志 | `/logs` | SSE 流式实时日志（断线自动重连续传）、自动滚动、暂停/继续、级别筛选、关键词搜索、导出 .log 文件 |
+
+界面基于 React + shadcn/ui（Radix + Tailwind）构建，响应式适配桌面/移动端。
+
+### 管理接口（/api/admin/*，响应约定与 /api/send 一致）
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /api/admin/meta` | 服务元信息（版本号、监听端口） |
+| `GET /api/admin/config` | 配置项列表 |
+| `PUT /api/admin/config` | 批量保存配置（逐项校验 → 事务写入 → 立即刷新缓存） |
+| `POST /api/admin/restart` | 平滑重启（响应先送达，再优雅退出并拉起新进程） |
+| `GET /api/admin/records` | 发信记录分页查询（page/page_size/status/keyword） |
+| `GET /api/admin/records/detail?id=` | 记录详情（完整正文） |
+| `DELETE /api/admin/records` | 批量删除（请求体 `{"ids":[...]}`） |
+| `GET /api/admin/logs/stream` | 实时日志 SSE 流（`Last-Event-ID` 续传） |
+
+> 注意：管理接口暂未内置鉴权，请勿暴露到公网；`/api/send` 与 `/healthz` 保持不变，设备侧无需任何改动。
+
+### 平滑重启机制
+
+`POST /api/admin/restart` → 响应送达客户端 → 优雅退出（停任务扫描 → 等进行中发送自然完成 → 停 HTTP → 关 DB，**端口完全释放**）→ 以当前可执行文件拉起新进程（继承工作目录与终端输出）。新旧进程不同时监听端口，无抢占竞争；进行中的邮件状态完整回写，不丢信、不重复发送。
+
+### 前端构建（改动 web/ 源码后）
+
+```bash
+cd web
+npm install        # 需 Node >= 16
+npm run build      # 产物输出到 internal/web/dist（随 go build 内嵌进二进制）
+```
+
+`internal/web/dist` 已提交构建产物，直接 `go build` 即含管理台；二次开发前端时按上述命令重新构建即可。
+
+
 
 ## 重试策略与验证
 

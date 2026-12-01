@@ -1,0 +1,449 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { ChevronLeft, ChevronRight, Loader2, Search, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { api, ApiError } from "@/lib/api";
+import type { SendRecord } from "@/types";
+
+// 发信记录管理页：分页列表 + 状态筛选 + 关键词搜索 + 单条/批量删除 + 详情查看
+
+// 状态定义（与后端 t_send_record.status 对齐）
+const STATUS_LIST = [
+  { value: 0, label: "待发送" },
+  { value: 1, label: "发送中" },
+  { value: 2, label: "发送成功" },
+  { value: 3, label: "发送失败" },
+];
+
+// 状态徽标渲染：不同状态配色区分
+function StatusBadge({ status }: { status: number }) {
+  const item = STATUS_LIST.find((s) => s.value === status);
+  switch (status) {
+    case 2:
+      return <Badge className="border-transparent bg-emerald-600 text-white">发送成功</Badge>;
+    case 3:
+      return <Badge variant="destructive">发送失败</Badge>;
+    case 1:
+      return <Badge className="border-transparent bg-blue-600 text-white">发送中</Badge>;
+    default:
+      return <Badge variant="secondary">待发送</Badge>;
+  }
+}
+
+interface PageData {
+  total: number;
+  page: number;
+  page_size: number;
+  items: SendRecord[];
+}
+
+export default function RecordsPage() {
+  const [data, setData] = useState<PageData | null>(null);
+  const [loading, setLoading] = useState(true);
+  // 查询条件
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [status, setStatus] = useState("all"); // all | 0 | 1 | 2 | 3
+  const [keyword, setKeyword] = useState(""); // 输入框（未应用）
+  const [appliedKeyword, setAppliedKeyword] = useState(""); // 已应用的关键词（点击搜索/回车后生效）
+  // 选择与删除
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [deleteIds, setDeleteIds] = useState<number[] | null>(null); // 待删除（确认对话框打开时非空）
+  const [deleting, setDeleting] = useState(false);
+  // 详情对话框
+  const [detail, setDetail] = useState<SendRecord | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  // 跳页输入
+  const [jumpPage, setJumpPage] = useState("");
+
+  // 分页查询（查询条件变化自动刷新）
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
+      if (status !== "all") params.set("status", status);
+      if (appliedKeyword) params.set("keyword", appliedKeyword);
+      const d = await api.get<PageData>(`/api/admin/records?${params}`);
+      setData(d);
+      setSelected(new Set()); // 翻页/筛选后清空选择
+    } catch (e) {
+      toast.error((e as ApiError).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [page, pageSize, status, appliedKeyword]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const totalPages = useMemo(
+    () => (data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1),
+    [data]
+  );
+
+  // 应用搜索（回车或点击按钮）：重置到第一页
+  const applySearch = () => {
+    setAppliedKeyword(keyword.trim());
+    setPage(1);
+  };
+
+  // 全选/取消全选（当前页）
+  const allChecked = !!data && data.items.length > 0 && data.items.every((r) => selected.has(r.id));
+  const toggleAll = () => {
+    if (!data) return;
+    setSelected(allChecked ? new Set() : new Set(data.items.map((r) => r.id)));
+  };
+
+  // 执行删除（单个/批量共用）
+  const doDelete = async () => {
+    if (!deleteIds) return;
+    setDeleting(true);
+    try {
+      const d = await api.del<{ deleted: number }>("/api/admin/records", { ids: deleteIds });
+      toast.success(`已删除 ${d.deleted} 条记录`);
+      setDeleteIds(null);
+      // 当前页删空后回退一页
+      if (data && data.items.length === deleteIds.length && page > 1) {
+        setPage(page - 1);
+      } else {
+        await load();
+      }
+    } catch (e) {
+      toast.error((e as ApiError).message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // 查看详情（全文）
+  const openDetail = async (id: number) => {
+    setDetailLoading(true);
+    setDetail(null);
+    try {
+      const d = await api.get<SendRecord>(`/api/admin/records/detail?id=${id}`);
+      setDetail(d);
+    } catch (e) {
+      toast.error((e as ApiError).message);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  // 跳转指定页
+  const doJump = () => {
+    const n = parseInt(jumpPage, 10);
+    if (Number.isInteger(n) && n >= 1 && n <= totalPages) {
+      setPage(n);
+      setJumpPage("");
+    } else {
+      toast.error(`页码应为 1-${totalPages} 的整数`);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-semibold">发信记录</h1>
+        <p className="text-sm text-muted-foreground">t_send_record 发信记录查询与管理</p>
+      </div>
+
+      {/* 筛选工具栏 */}
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-2 p-4">
+          <Input
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && applySearch()}
+            placeholder="搜索主题 / 发件人 / 收件人"
+            className="w-full sm:w-72"
+          />
+          <Select
+            value={status}
+            onValueChange={(v) => {
+              setStatus(v);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="w-36" aria-label="状态筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部状态</SelectItem>
+              {STATUS_LIST.map((s) => (
+                <SelectItem key={s.value} value={String(s.value)}>
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button variant="secondary" onClick={applySearch}>
+            <Search className="h-4 w-4" />
+            搜索
+          </Button>
+          <div className="ml-auto">
+            <Button
+              variant="destructive"
+              disabled={selected.size === 0}
+              onClick={() => setDeleteIds([...selected])}
+            >
+              <Trash2 className="h-4 w-4" />
+              批量删除（{selected.size}）
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 记录表格 */}
+      <Card>
+        <CardContent className="p-4">
+          {loading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-10 w-full" />
+              ))}
+            </div>
+          ) : !data || data.items.length === 0 ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">暂无记录</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox checked={allChecked} onCheckedChange={toggleAll} aria-label="全选" />
+                  </TableHead>
+                  <TableHead className="w-16">ID</TableHead>
+                  <TableHead>主题</TableHead>
+                  <TableHead className="hidden md:table-cell">发件人</TableHead>
+                  <TableHead className="hidden lg:table-cell">收件人</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead className="hidden sm:table-cell">重试</TableHead>
+                  <TableHead className="hidden md:table-cell">创建时间</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.items.map((r) => (
+                  <TableRow key={r.id} data-state={selected.has(r.id) ? "selected" : undefined}>
+                    <TableCell>
+                      <Checkbox
+                        checked={selected.has(r.id)}
+                        onCheckedChange={(c) => {
+                          const next = new Set(selected);
+                          if (c) next.add(r.id);
+                          else next.delete(r.id);
+                          setSelected(next);
+                        }}
+                        aria-label={`选择 ${r.id}`}
+                      />
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{r.id}</TableCell>
+                    <TableCell className="max-w-56 truncate" title={r.subject}>
+                      {r.subject || <span className="text-muted-foreground">（无主题）</span>}
+                    </TableCell>
+                    <TableCell className="hidden max-w-40 truncate md:table-cell">
+                      {r.sender_name || "-"}
+                    </TableCell>
+                    <TableCell className="hidden max-w-44 truncate lg:table-cell">{r.recipient_email}</TableCell>
+                    <TableCell>
+                      <StatusBadge status={r.status} />
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">{r.retry_count}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
+                      {r.created_at}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => openDetail(r.id)}>
+                          详情
+                        </Button>
+                        <Button variant="ghost" size="sm" className="text-red-600" onClick={() => setDeleteIds([r.id])}>
+                          删除
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 分页工具栏：每页条数 / 上一页 / 页码 / 下一页 / 跳页 */}
+      {data && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="flex items-center gap-2">
+            <span className="text-muted-foreground">每页</span>
+            <Select
+              value={String(pageSize)}
+              onValueChange={(v) => {
+                setPageSize(Number(v));
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-8 w-20" aria-label="每页条数">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[10, 20, 50, 100].map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {n}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-muted-foreground">
+              共 {data.total} 条 / {totalPages} 页
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>
+              <ChevronLeft className="h-4 w-4" />
+              上一页
+            </Button>
+            <span>
+              第 {page} / {totalPages} 页
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage(page + 1)}
+            >
+              下一页
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Input
+              value={jumpPage}
+              onChange={(e) => setJumpPage(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && doJump()}
+              placeholder="页码"
+              className="h-8 w-20"
+            />
+            <Button variant="secondary" size="sm" onClick={doJump}>
+              跳转
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* 删除确认对话框（单个/批量共用） */}
+      <AlertDialog open={deleteIds !== null} onOpenChange={(o) => !o && setDeleteIds(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认删除 {deleteIds?.length ?? 0} 条发信记录？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteIds && deleteIds.length <= 5
+                ? `将删除记录：${deleteIds.join("、")}。`
+                : "将删除选中的全部记录。"}
+              删除后不可恢复（进行中的发送不受影响，状态回写将自动跳过）。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault(); // 等删除完成后再关对话框
+                doDelete();
+              }}
+            >
+              {deleting && <Loader2 className="h-4 w-4 animate-spin" />}
+              确认删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 详情对话框（完整正文与错误信息） */}
+      <Dialog open={detail !== null || detailLoading} onOpenChange={(o) => !o && setDetail(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>发信记录详情</DialogTitle>
+            <DialogDescription>
+              {detail ? `#${detail.id} · ${detail.created_at}` : "加载中…"}
+            </DialogDescription>
+          </DialogHeader>
+          {detailLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-6 w-full" />
+              <Skeleton className="h-6 w-2/3" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : detail ? (
+            <div className="max-h-[60vh] space-y-3 overflow-auto text-sm">
+              <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+                <div>
+                  <span className="text-muted-foreground">状态：</span>
+                  <StatusBadge status={detail.status} />
+                </div>
+                <div>
+                  <span className="text-muted-foreground">重试次数：</span>
+                  {detail.retry_count}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">发送成功时间：</span>
+                  {detail.sent_at ?? "-"}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">发件人：</span>
+                  {detail.sender_name || "-"}
+                </div>
+                <div className="col-span-2">
+                  <span className="text-muted-foreground">收件人：</span>
+                  {detail.recipient_email}
+                </div>
+              </div>
+              <div>
+                <span className="text-muted-foreground">主题：</span>
+                {detail.subject || "（无主题）"}
+              </div>
+              <div>
+                <span className="text-muted-foreground">正文：</span>
+                <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">
+                  {detail.body || "（空）"}
+                </pre>
+              </div>
+              {detail.error_msg && (
+                <div>
+                  <span className="text-muted-foreground">最近错误：</span>
+                  <pre className="mt-1 whitespace-pre-wrap rounded-md bg-red-50 p-3 font-mono text-xs text-red-700">
+                    {detail.error_msg}
+                  </pre>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

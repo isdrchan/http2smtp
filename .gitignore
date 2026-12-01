@@ -14,6 +14,12 @@ http2smtp
 *.test
 *.out
 
-# Go 构建产物目录
+# Go 构建产物目录（根目录；internal/web/dist 为前端内嵌资源，需提交）
 /bin/
 /dist/
+
+# 本地配置文件（含数据库密码，勿提交）
+config.yaml
+
+# 前端依赖（体积大且可由 package.json 重建）
+web/node_modules/

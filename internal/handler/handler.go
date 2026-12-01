@@ -49,6 +49,7 @@ type SendResponse struct {
 	Cmd  string `json:"cmd"`
 	P1   string `json:"p1"`
 	P3   any    `json:"p3"`
+	ID   int64  `json:"id,omitempty"` // 入库记录 ID（管理后台发信测试页用于追踪调试；设备侧可忽略）
 }
 
 // Handler HTTP 接口处理器
@@ -68,7 +69,7 @@ func New(dbh *sql.DB, cache *service.ConfigCache, logger *slog.Logger) *Handler 
 func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	// 方法校验（mux 未按 method 注册，这里显式检查；此时未读到 cmd，回显缺省值 now）
 	if r.Method != http.MethodPost {
-		h.writeJSON(w, CodeBadParam, "仅支持 POST 方法", "")
+		h.writeJSON(w, CodeBadParam, "仅支持 POST 方法", "", 0)
 		return
 	}
 
@@ -76,7 +77,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		h.writeJSON(w, CodeBadParam, "请求体读取失败（可能超过 2MB 限制）: "+err.Error(), "")
+		h.writeJSON(w, CodeBadParam, "请求体读取失败（可能超过 2MB 限制）: "+err.Error(), "", 0)
 		return
 	}
 
@@ -84,7 +85,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	cleaned := service.SanitizeJSON(raw)
 	var req SendRequest
 	if err := json.Unmarshal([]byte(cleaned), &req); err != nil {
-		h.writeJSON(w, CodeBadParam, "JSON 解析失败（已尝试容错清洗，仍非法）: "+err.Error(), "")
+		h.writeJSON(w, CodeBadParam, "JSON 解析失败（已尝试容错清洗，仍非法）: "+err.Error(), "", 0)
 		return
 	}
 
@@ -92,7 +93,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	// 设备发送 {"cmd":"now"} 校准时间：不入库、不产生空邮件，直接携带时间参数返回
 	if req.Cmd == "now" && req.Subject == "" && req.Body == "" {
 		h.logger.Info("收到对时请求，直接返回服务器时间")
-		h.writeJSON(w, CodeOK, "ok", req.Cmd)
+		h.writeJSON(w, CodeOK, "ok", req.Cmd, 0)
 		return
 	}
 
@@ -104,18 +105,18 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("subject 超长，已自动截断", "original_runes", origLen, "truncated_runes", len([]rune(req.Subject)))
 	}
 	if len([]rune(req.Body)) > maxBodyRunes {
-		h.writeJSON(w, CodeBadParam, "body 长度超过 100 万字符上限", req.Cmd)
+		h.writeJSON(w, CodeBadParam, "body 长度超过 100 万字符上限", req.Cmd, 0)
 		return
 	}
 	if len([]rune(req.SenderName)) > maxSenderNRunes {
-		h.writeJSON(w, CodeBadParam, "sender_name 长度超过 128 字符", req.Cmd)
+		h.writeJSON(w, CodeBadParam, "sender_name 长度超过 128 字符", req.Cmd, 0)
 		return
 	}
 
 	// 收信人取配置表预置邮箱（请求方不可指定，防止被滥用为任意投递通道）
 	recipient := h.cache.SMTPConfig().Recipient
 	if recipient == "" {
-		h.writeJSON(w, CodeNoRecipient, "服务端未配置收信邮箱（t_config.recipient_email）", req.Cmd)
+		h.writeJSON(w, CodeNoRecipient, "服务端未配置收信邮箱（t_config.recipient_email）", req.Cmd, 0)
 		return
 	}
 
@@ -128,7 +129,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		req.Subject, req.Body, req.SenderName, recipient, model.StatusPending, 0)
 	if err != nil {
 		h.logger.Error("发送请求入库失败", "subject", service.Truncate(req.Subject, 64), "error", err.Error())
-		h.writeJSON(w, CodeInternalError, "入库失败，请稍后重试", req.Cmd)
+		h.writeJSON(w, CodeInternalError, "入库失败，请稍后重试", req.Cmd, 0)
 		return
 	}
 	id, err := res.LastInsertId()
@@ -140,7 +141,7 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	h.logger.Info("收到发送请求并已入库，等待异步发送",
 		"id", id, "subject", service.Truncate(req.Subject, 64),
 		"body_runes", len([]rune(req.Body)), "sender_name", req.SenderName)
-	h.writeJSON(w, CodeOK, "ok", req.Cmd)
+	h.writeJSON(w, CodeOK, "ok", req.Cmd, id)
 }
 
 // Healthz GET /healthz 健康检查（含 DB Ping，带超时；DB 异常返回 503）
@@ -165,13 +166,14 @@ func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeJSON 恒定 HTTP 200 + JSON 业务响应（本接口约定：到达即 200，结果看 code）。
-// cmd 为回显的设备指令（空则默认 "now"）；p1/p3 为服务器时间与时区，每次响应实时生成。
-func (h *Handler) writeJSON(w http.ResponseWriter, code int, msg, cmd string) {
+// cmd 为回显的设备指令（空则默认 "now"）；p1/p3 为服务器时间与时区，每次响应实时生成；
+// id 为入库记录 ID（未入库场景为 0，序列化时省略）。
+func (h *Handler) writeJSON(w http.ResponseWriter, code int, msg, cmd string, id int64) {
 	if cmd == "" {
 		cmd = "now"
 	}
 	p1, p3 := serverTimeParams()
-	body, err := json.Marshal(SendResponse{Code: code, Msg: msg, Cmd: cmd, P1: p1, P3: p3})
+	body, err := json.Marshal(SendResponse{Code: code, Msg: msg, Cmd: cmd, P1: p1, P3: p3, ID: id})
 	if err != nil {
 		// Marshal 固定结构不可能失败，防御式兜底
 		h.logger.Error("响应序列化失败", "error", err.Error())
