@@ -142,7 +142,7 @@ func main() {
 		}
 	})
 
-	// ---- 初始化完成：枚举网卡 IPv4，输出各地址的接口调用示例 ----
+	// ---- 初始化完成：枚举网卡 IPv4，输出各地址的接口调用示例与前端管理页面地址 ----
 	ips := localIPv4s()
 	if len(ips) == 0 {
 		ips = []string{"127.0.0.1"} // 枚举失败兜底：至少给出回环地址示例
@@ -151,6 +151,9 @@ func main() {
 		logger.Info("服务初始化完成，接口调用示例",
 			"version", version.Version,
 			"curl", fmt.Sprintf(`curl -X POST http://%s:%d/api/send -H "Content-Type: application/json" -d '{"subject":"测试邮件","body":"Hello http2smtp","sender_name":"demo"}'`, ip, listenPort))
+		// 前端管理页面访问地址：与发信接口共用同一端口，浏览器直接打开即可
+		logger.Info("前端管理页面访问地址",
+			"url", fmt.Sprintf("http://%s:%d/", ip, listenPort))
 	}
 
 	// ---- 8. 监听退出信号 / HTTP 服务致命错误 / 平滑重启请求 ----

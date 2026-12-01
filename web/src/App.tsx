@@ -10,10 +10,10 @@ import RecordsPage from "@/pages/RecordsPage";
 import TestPage from "@/pages/TestPage";
 import LogsPage from "@/pages/LogsPage";
 
-// 导航项定义（桌面侧边栏与移动端顶栏共用）
+// 导航项定义（桌面侧边栏与移动端顶栏共用；发信记录为默认首页，置于首位）
 const navItems = [
-  { to: "/config", label: "配置管理", icon: Settings },
   { to: "/records", label: "发信记录", icon: Mail },
+  { to: "/config", label: "配置管理", icon: Settings },
   { to: "/test", label: "发信测试", icon: Send },
   { to: "/logs", label: "实时日志", icon: ScrollText },
 ];
@@ -54,13 +54,13 @@ export default function App() {
   return (
     <BrowserRouter>
       <div className="flex min-h-screen bg-muted/40">
-        {/* 桌面侧边栏（≥md 显示） */}
-        <aside className="hidden md:flex md:w-56 md:flex-col md:shrink-0 border-r bg-background">
-          <div className="flex h-14 items-center gap-2 border-b px-4 font-semibold">
+        {/* 桌面侧边栏（≥md 显示）：sticky 固定定位，主内容滚动时保持可视位置不偏移 */}
+        <aside className="hidden md:flex md:sticky md:top-0 md:h-screen md:w-56 md:flex-col md:shrink-0 border-r bg-background">
+          <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4 font-semibold">
             <Mail className="h-5 w-5" />
             http2smtp 管理台
           </div>
-          <nav className="flex-1 space-y-1 p-2">{renderNav(false)}</nav>
+          <nav className="flex-1 space-y-1 overflow-y-auto p-2">{renderNav(false)}</nav>
           <div className="border-t p-4 text-xs text-muted-foreground">
             {meta ? `版本 v${meta.version} · 端口 ${meta.listen_port}` : "http2smtp"}
           </div>
@@ -78,14 +78,14 @@ export default function App() {
 
           <main className="flex-1 p-4 md:p-6">
             <Routes>
-              {/* 默认跳转配置管理页 */}
-              <Route path="/" element={<Navigate to="/config" replace />} />
+              {/* 默认首页跳转发信记录页（用户最常用的列表页） */}
+              <Route path="/" element={<Navigate to="/records" replace />} />
               <Route path="/config" element={<ConfigPage />} />
               <Route path="/records" element={<RecordsPage />} />
               <Route path="/test" element={<TestPage />} />
               <Route path="/logs" element={<LogsPage />} />
-              {/* 未匹配路径回到首页 */}
-              <Route path="*" element={<Navigate to="/config" replace />} />
+              {/* 未匹配路径回到首页（发信记录） */}
+              <Route path="*" element={<Navigate to="/records" replace />} />
             </Routes>
           </main>
         </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ChevronLeft, ChevronRight, Loader2, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,6 +59,69 @@ interface PageData {
   page: number;
   page_size: number;
   items: SendRecord[];
+}
+
+// 正文缓存（记录 ID → 完整正文）：悬浮浮层懒加载详情后缓存，避免重复请求
+const bodyCache = new Map<number, string>();
+
+// 主题单元格：鼠标悬浮延迟 250ms 弹出浮层展示完整邮件正文（移出立即消失），
+// 点击主题文本直接打开详情弹窗。外层容器不加 truncate（防浮层被裁剪），
+// 浮层限宽且左对齐，不会遮挡行尾操作按钮区。
+function SubjectCell({ record, onOpenDetail }: { record: SendRecord; onOpenDetail: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  // null = 未加载；"" 空正文；非空为正文内容
+  const [body, setBody] = useState<string | null>(bodyCache.get(record.id) ?? null);
+  const timer = useRef<number | null>(null);
+
+  // 组件卸载清理定时器，防止内存泄漏与卸载后 setState
+  useEffect(() => {
+    return () => {
+      if (timer.current) window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  // 悬浮进入：延迟展示浮层；正文未缓存时拉取详情（失败退回列表预览文本）
+  const handleEnter = () => {
+    timer.current = window.setTimeout(async () => {
+      setOpen(true);
+      if (!bodyCache.has(record.id)) {
+        try {
+          const d = await api.get<SendRecord>(`/api/admin/records/detail?id=${record.id}`);
+          bodyCache.set(record.id, d.body);
+        } catch {
+          bodyCache.set(record.id, record.body); // 拉取失败退回列表预览（截断文本）
+        }
+      }
+      setBody(bodyCache.get(record.id) ?? "");
+    }, 250);
+  };
+
+  // 悬浮移出：立即取消定时器并关闭浮层
+  const handleLeave = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    setOpen(false);
+  };
+
+  return (
+    <span
+      className="relative inline-block max-w-56"
+      onMouseEnter={handleEnter}
+      onMouseLeave={handleLeave}
+      onClick={() => onOpenDetail(record.id)}
+    >
+      <span className="block cursor-pointer truncate hover:underline" title={record.subject}>
+        {record.subject || <span className="text-muted-foreground">（无主题）</span>}
+      </span>
+      {open && (
+        <span className="absolute left-0 top-full z-50 mt-1 block w-96 max-w-[80vw] rounded-md border bg-popover p-3 text-xs shadow-lg">
+          <span className="mb-1 block font-semibold text-muted-foreground">邮件正文</span>
+          <span className="block max-h-48 overflow-auto whitespace-pre-wrap font-mono leading-5">
+            {body ?? "正文加载中…"}
+          </span>
+        </span>
+      )}
+    </span>
+  );
 }
 
 export default function RecordsPage() {
@@ -265,8 +328,8 @@ export default function RecordsPage() {
                       />
                     </TableCell>
                     <TableCell className="font-mono text-xs">{r.id}</TableCell>
-                    <TableCell className="max-w-56 truncate" title={r.subject}>
-                      {r.subject || <span className="text-muted-foreground">（无主题）</span>}
+                    <TableCell className="max-w-56">
+                      <SubjectCell record={r} onOpenDetail={openDetail} />
                     </TableCell>
                     <TableCell className="hidden max-w-40 truncate md:table-cell">
                       {r.sender_name || "-"}
