@@ -370,10 +370,8 @@ export default function RecordsPage() {
                   <TableHead className="w-16">ID</TableHead>
                   <TableHead className="w-full">主题</TableHead>
                   <TableHead className="hidden whitespace-nowrap md:table-cell">发件人</TableHead>
-                  <TableHead className="hidden whitespace-nowrap lg:table-cell">收件人</TableHead>
                   {/* 状态列：nowrap 防止徽标文字被挤压折行（宽度自适应文字内容） */}
                   <TableHead className="whitespace-nowrap">状态</TableHead>
-                  <TableHead className="hidden whitespace-nowrap sm:table-cell">重试</TableHead>
                   <TableHead className="hidden whitespace-nowrap md:table-cell">创建时间</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
@@ -402,12 +400,10 @@ export default function RecordsPage() {
                     <TableCell className="hidden whitespace-nowrap md:table-cell">
                       {r.sender_name || "-"}
                     </TableCell>
-                    <TableCell className="hidden whitespace-nowrap lg:table-cell">{r.recipient_email}</TableCell>
                     {/* 状态列：nowrap 保证徽标文字完整单行显示、不被主题列挤压 */}
                     <TableCell className="whitespace-nowrap">
                       <StatusBadge status={r.status} />
                     </TableCell>
-                    <TableCell className="hidden sm:table-cell">{r.retry_count}</TableCell>
                     <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
                       {r.created_at}
                     </TableCell>
