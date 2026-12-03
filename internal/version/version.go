@@ -6,4 +6,4 @@
 package version
 
 // Version 服务版本号（运行日志中体现，用于排查问题时定位发布批次）
-var Version = "0.4"
+var Version = "0.5"

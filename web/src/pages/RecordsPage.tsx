@@ -69,16 +69,13 @@ interface RecordStats {
   month: number; // 本月新增
 }
 
-// 统计指标卡片：数值未加载时显示占位符
-function StatCard({ label, value, hint }: { label: string; value?: number; hint?: string }) {
+// 统计指标条目：单行布局——label 左对齐、数值右对齐，基线对齐保证四项纵向整齐
+function StatItem({ label, value }: { label: string; value?: number }) {
   return (
-    <Card>
-      <CardContent className="p-4">
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{value ?? "—"}</p>
-        {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
-      </CardContent>
-    </Card>
+    <div className="flex items-baseline justify-between gap-2">
+      <span className="whitespace-nowrap text-xs text-muted-foreground">{label}</span>
+      <span className="text-lg font-semibold leading-6 tabular-nums">{value ?? "—"}</span>
+    </div>
   );
 }
 
@@ -88,6 +85,8 @@ const bodyCache = new Map<number, string>();
 // 主题单元格：鼠标悬浮延迟 250ms 弹出浮层展示完整邮件正文（移出立即消失），
 // 点击主题文本直接打开详情弹窗。外层容器不加 truncate（防浮层被裁剪），
 // 浮层限宽且左对齐，不会遮挡行尾操作按钮区。
+// 稳定性要点：浮层与主题之间的间隙用浮层容器的 pt-1 内边距填充（而非 mt-1 外边距），
+// 使"主题 → 间隙 → 浮层"全程都在本容器的鼠标范围内，避免移入浮层途中触发 mouseleave 导致闪灭。
 function SubjectCell({ record, onOpenDetail }: { record: SendRecord; onOpenDetail: (id: number) => void }) {
   const [open, setOpen] = useState(false);
   // null = 未加载；"" 空正文；非空为正文内容
@@ -117,15 +116,16 @@ function SubjectCell({ record, onOpenDetail }: { record: SendRecord; onOpenDetai
     }, 250);
   };
 
-  // 悬浮移出：立即取消定时器并关闭浮层
+  // 悬浮移出：立即取消定时器并关闭浮层（浮层为本容器子元素，移入浮层不触发）
   const handleLeave = () => {
     if (timer.current) window.clearTimeout(timer.current);
     setOpen(false);
   };
 
   return (
+    // 外层 block 占满单元格宽度：主题列由表格布局分配剩余宽度，此处不再限制 max-w
     <span
-      className="relative inline-block max-w-56"
+      className="relative block"
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       onClick={() => onOpenDetail(record.id)}
@@ -134,10 +134,17 @@ function SubjectCell({ record, onOpenDetail }: { record: SendRecord; onOpenDetai
         {record.subject || <span className="text-muted-foreground">（无主题）</span>}
       </span>
       {open && (
-        <span className="absolute left-0 top-full z-50 mt-1 block w-96 max-w-[80vw] rounded-md border bg-popover p-3 text-xs shadow-lg">
-          <span className="mb-1 block font-semibold text-muted-foreground">邮件正文</span>
-          <span className="block max-h-48 overflow-auto whitespace-pre-wrap font-mono leading-5">
-            {body ?? "正文加载中…"}
+        // 外层容器仅负责占住"主题与浮层之间的间隙"（pt-1 属于元素自身区域，鼠标经过不触发 mouseleave）；
+        // 点击浮层内容时阻断事件冒泡，避免透传到主题列本身的 onClick（打开详情弹窗）
+        <span
+          className="absolute left-0 top-full z-50 block w-96 max-w-[80vw] pt-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="block rounded-md border bg-popover p-3 text-xs shadow-lg">
+            <span className="mb-1 block font-semibold text-muted-foreground">邮件正文</span>
+            <span className="block max-h-48 overflow-auto whitespace-pre-wrap font-mono leading-5">
+              {body ?? "正文加载中…"}
+            </span>
           </span>
         </span>
       )}
@@ -331,13 +338,15 @@ export default function RecordsPage() {
         </CardContent>
       </Card>
 
-      {/* 统计指标：匹配数随搜索条件联动，其余为全量口径（随每次查询一并返回） */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="匹配记录" value={data?.total} hint="当前搜索条件下" />
-        <StatCard label="全部记录" value={data?.stats.total_all} hint="发信记录总量" />
-        <StatCard label="今日新增" value={data?.stats.today} hint="按创建时间统计" />
-        <StatCard label="本月新增" value={data?.stats.month} hint="按创建时间统计" />
-      </div>
+      {/* 统计指标：单卡四列单行布局（移动端两列）；匹配数随搜索条件联动，其余为全量口径（随每次查询一并返回） */}
+      <Card>
+        <CardContent className="grid grid-cols-2 gap-x-6 gap-y-1.5 px-4 py-2.5 md:grid-cols-4">
+          <StatItem label="匹配记录" value={data?.total} />
+          <StatItem label="全部记录" value={data?.stats.total_all} />
+          <StatItem label="今日新增" value={data?.stats.today} />
+          <StatItem label="本月新增" value={data?.stats.month} />
+        </CardContent>
+      </Card>
 
       {/* 记录表格 */}
       <Card>
@@ -357,13 +366,15 @@ export default function RecordsPage() {
                   <TableHead className="w-10">
                     <Checkbox checked={allChecked} onCheckedChange={toggleAll} aria-label="全选" />
                   </TableHead>
+                  {/* 列宽策略：主题列 w-full 占满剩余宽度；其余列不设固定宽度、内容不折行，由浏览器按内容自适应 */}
                   <TableHead className="w-16">ID</TableHead>
-                  <TableHead>主题</TableHead>
-                  <TableHead className="hidden md:table-cell">发件人</TableHead>
-                  <TableHead className="hidden lg:table-cell">收件人</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead className="hidden sm:table-cell">重试</TableHead>
-                  <TableHead className="hidden md:table-cell">创建时间</TableHead>
+                  <TableHead className="w-full">主题</TableHead>
+                  <TableHead className="hidden whitespace-nowrap md:table-cell">发件人</TableHead>
+                  <TableHead className="hidden whitespace-nowrap lg:table-cell">收件人</TableHead>
+                  {/* 状态列：nowrap 防止徽标文字被挤压折行（宽度自适应文字内容） */}
+                  <TableHead className="whitespace-nowrap">状态</TableHead>
+                  <TableHead className="hidden whitespace-nowrap sm:table-cell">重试</TableHead>
+                  <TableHead className="hidden whitespace-nowrap md:table-cell">创建时间</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -382,15 +393,18 @@ export default function RecordsPage() {
                         aria-label={`选择 ${r.id}`}
                       />
                     </TableCell>
-                    <TableCell className="font-mono text-xs">{r.id}</TableCell>
-                    <TableCell className="max-w-56">
+                    <TableCell className="whitespace-nowrap font-mono text-xs">{r.id}</TableCell>
+                    {/* max-w-0 + w-full：主题列占满剩余宽度且内容不参与列宽计算，truncate 正常生效 */}
+                    <TableCell className="w-full max-w-0">
                       <SubjectCell record={r} onOpenDetail={openDetail} />
                     </TableCell>
-                    <TableCell className="hidden max-w-40 truncate md:table-cell">
+                    {/* 其余列：不折行、无固定宽度，按内容最大长度自适应 */}
+                    <TableCell className="hidden whitespace-nowrap md:table-cell">
                       {r.sender_name || "-"}
                     </TableCell>
-                    <TableCell className="hidden max-w-44 truncate lg:table-cell">{r.recipient_email}</TableCell>
-                    <TableCell>
+                    <TableCell className="hidden whitespace-nowrap lg:table-cell">{r.recipient_email}</TableCell>
+                    {/* 状态列：nowrap 保证徽标文字完整单行显示、不被主题列挤压 */}
+                    <TableCell className="whitespace-nowrap">
                       <StatusBadge status={r.status} />
                     </TableCell>
                     <TableCell className="hidden sm:table-cell">{r.retry_count}</TableCell>

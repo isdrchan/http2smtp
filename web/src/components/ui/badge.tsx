@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 
 // 徽标组件（shadcn/ui）：状态标记（如 发送成功/失败）
 const badgeVariants = cva(
-  "inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none",
+  // whitespace-nowrap：徽标文字不折行（防状态列被挤压时单字换行）
+  "inline-flex items-center whitespace-nowrap rounded-md border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none",
   {
     variants: {
       variant: {
